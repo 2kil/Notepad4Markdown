@@ -7,7 +7,7 @@
 编辑 `.md` 时按 `Ctrl+Alt+M` 分栏，左边改字、右边 250 ms 后跟上；也可以直接进入整窗阅读视图。
 预览用的是编辑器内存里的文本，**不需要先保存**。
 
-![阅读视图](docs/preview-split.png)
+![阅读视图](docs/preview-reading.png)
 
 > 基线源码：`zufuliu/notepad4` 提交 `bc6c799`（2026-10-18，BSD 3-Clause），见 `upstream.lock`。
 > 交付形态：**主程序补丁 + 独立模块**，预览编译进 `Notepad4.exe`，不引入独立进程、不开本地端口。
@@ -33,6 +33,7 @@ Notepad4 内置 Markdown **语法高亮**，但没有渲染能力：写 README�
 | GFM 渲染 | 标题、段落、引用、分隔线、有序/无序/任务列表、粗斜体、删除线、行内代码、代码块（本地 highlight.js 高亮）、表格、链接、图片、HTML 实体、自动链接 |
 | GitHub 风格 README | 保留原始 HTML 并按白名单重建，`<div align>`、徽章、`<details>`、emoji 正常显示 |
 | 目录跳转 | 标题自动生成 GitHub 同规则 `id`，`[文字](#锚点)` 点击即跳到对应章节，重复标题自动加 `-1`/`-2` |
+| 页内查找 | 面板内 `Ctrl+F`：全部命中高亮、当前项加深并滚入视口，`Enter` / `Shift+Enter` 或 `F3` 逐个跳转，`Esc` 关闭；可切换区分大小写 |
 | 图片 | 本地相对路径（同目录 / 子目录 / `./`）、`http(s)` 远程图、`data:image/*` |
 | 中文友好 | 默认简体中文界面；UTF-8 / 系统代码页都能正确解码；中文字体回退 |
 | 一键带走 | 单个 `Notepad4.exe`，预览资源与中文界面全部内嵌，无 `res\`、无 `locale\`、无 CDN |
@@ -42,7 +43,7 @@ Notepad4 内置 Markdown **语法高亮**，但没有渲染能力：写 README�
 
 | 问题 | 结论 |
 | --- | --- |
-| 是 DLL 插件吗？ | **不是**。Notepad4 没有插件 API（无 `NPPM_*`、无 `LoadLibrary` 扩展点），因此采用**最小主程序补丁**：11 个文件、`+4490 / −7` 行，其中 4 个是新增模块、1 个是生成的中文资源块 |
+| 是 DLL 插件吗？ | **不是**。Notepad4 没有插件 API（无 `NPPM_*`、无 `LoadLibrary` 扩展点），因此采用**最小主程序补丁**：11 个文件、`+4627 / −7` 行，其中 4 个是新增模块、1 个是生成的中文资源块 |
 | 能预览未保存内容吗？ | **能**。内容来自 `SCI_GETTEXT`，不读磁盘 |
 | 有自动刷新吗？ | **有**，默认开启，250 ms 防抖，可菜单关闭 |
 | 图片支持到什么程度？ | 本地相对路径 + 网络 + `data:`；仅允许读取**当前文档目录及子目录**内的图片 |
@@ -53,7 +54,7 @@ Notepad4 内置 Markdown **语法高亮**，但没有渲染能力：写 README�
 
 ### 1.4 与上游的关系
 
-* **只做加法**：新增模块 + 12 个挂钩点（17 处一行调用），不改写原有函数逻辑。
+* **只做加法**：新增模块 + 13 个挂钩点（18 处一行调用），不改写原有函数逻辑。
 * **可回移**：全部改动收敛在 `patch/0001-notepad4-markdown-preview.patch`，`git apply --check` 通过。
 * **许可证**：上游 BSD 3-Clause 原样保留；本项目新增代码为 MIT；第三方许可见 `LICENSE-THIRD-PARTY.md`。
 
@@ -255,8 +256,8 @@ Notepad4Markdown/
 
 | 文件 | 行数 | 职责 |
 | --- | --- | --- |
-| `notepad4/src/MarkdownPreview.cpp` | 982 | 挂钩入口、分栏布局、分隔条、阅读视图、防抖定时器、渲染线程、菜单勾选、ini 读写 |
-| `notepad4/src/MarkdownPreviewView.cpp` | 1071 | 容器窗口、WebView2 初始化与重建、`WebResourceRequested` 路由、导航拦截、诊断日志 |
+| `notepad4/src/MarkdownPreview.cpp` | 1031 | 挂钩入口、按键分流、分栏布局、分隔条、阅读视图、防抖定时器、渲染线程、菜单勾选、ini 读写 |
+| `notepad4/src/MarkdownPreviewView.cpp` | 1115 | 容器窗口、WebView2 初始化与重建、`WebResourceRequested` 路由、导航拦截、页内查找命令下发、诊断日志 |
 | `preview/src/MarkdownRenderer.cpp` | 977 | md4c 回调、GFM 标志、HTML 白名单重建、URL 白名单、快照 `file:///` 改写 |
 | `preview/src/LocalContent.cpp` | 579 | `/__doc` `/__meta` 路由、图片读取与越界校验、内嵌资源（`FindResourceW`）、HTML 快照导出 |
 | `shared/text_encoding.cpp` | 56 | `WideToUtf8` / `Utf8ToWide` / `ToUtf8` |
@@ -265,7 +266,7 @@ Notepad4Markdown/
 
 ### 3.3 对上游的改动
 
-`patch/0001-notepad4-markdown-preview.patch`（11 个文件，`+4490 / −7`）：
+`patch/0001-notepad4-markdown-preview.patch`（11 个文件，`+4627 / −7`）：
 
 | 文件 | 改动 |
 | --- | --- |
@@ -282,6 +283,7 @@ Notepad4Markdown/
 `Notepad4.cpp` 的挂钩点（全部是"一行调用"，不重构原函数）：
 
 ```
+DispatchMessageMain() → MarkdownPreview_RouteKey()  按键归属（Ctrl+F / F3 / 编辑键）
 MsgSize()      → MarkdownPreview_Layout()          分栏 / 阅读视图布局
 MainWndProc    → Shutdown / OnTimer / OnRenderComplete / FocusPreviewPane / OnDpiChanged
 MsgInitMenu()  → MarkdownPreview_OnMenuInit()      勾选状态
@@ -452,6 +454,23 @@ git apply ..\patch\0001-notepad4-markdown-preview.patch
 | 关闭面板 | 菜单「关闭预览面板」 |
 | 调整宽度 | 拖动中间分隔条；双击分隔条恢复「客户区一半」 |
 | 切换主题 | 预览页右下角 ◐（跟随系统 / 浅色 / 深色） |
+| 页内查找 | 焦点在预览面板内时按 `Ctrl+F`（不跳转编辑器），`Esc` 关闭 |
+| 跳到下一个 / 上一个命中 | `Enter` / `Shift+Enter`，或 `F3` / `Shift+F3` |
+| 区分大小写 | 查找条上的 `Aa` 按钮 |
+
+> 为什么 `Ctrl+F` 要由主程序配合：Notepad4 用的是**线程级**加速键表，不区分焦点在编辑器
+> 还是预览面板。若不拦截，面板内按 `Ctrl+F` 会弹出编辑器的查找框——而它正好被预览面板盖住，
+> 看起来就是"按键没反应"。
+>
+> `MarkdownPreview_RouteKey()` 因此按**消息的目标窗口**判定归属（不用 `GetFocus()`：WebView2
+> 内部还隔着 `Chrome_WidgetWin_0/1` 两层，焦点查询并不可靠）：`Ctrl+F` / `F3` 转给页内查找；
+> `Ctrl+A/C/V/X/Z/Y` 直接交给页面（否则在查找框里粘贴会改坏编辑器里的文档）；其余组合仍走
+> 原有流程。阅读视图下编辑器已隐藏，即便焦点还停在原处，`Ctrl+F` 也一律交给预览。
+>
+> 搜索在页面里用 `Range` 包裹 `<mark>` 完成，不经过 WebView2 的内建查找（当前 SDK 未提供
+> `ICoreWebView2Find`）；命中位于折叠的 `<details>` 内时会先展开再滚动。
+
+![页内查找](docs/preview-find.png)
 
 ### 5.3 两种形态
 
@@ -548,3 +567,7 @@ panelwidth=560
    在正常 Windows 上不会触发。触发时会自动降级并提示；初始化失败（如 `0x8007139F`）会自动退避重试 4 次。
 9. **网络图片依赖外网**：远程图片由 WebView2 下载，首次显示有网络延迟（通常 0.2–2 s）；离线时保留 alt 文本。
    本地图片与 `data:` 图片不受影响。
+10. **页内查找按文本节点匹配**：被行内元素（`**强调**`、链接、行内代码）拆开的短语不会命中；
+    不支持通配符、正则与整词匹配。单次最多高亮 3000 处，超出时计数显示 `3000+`。
+11. **页内查找只搜渲染后的正文**：不搜 HTML 源码、属性值（如链接地址）与 alt 文本；
+    导出快照在真实浏览器里打开时使用浏览器自带的查找，行为略有差异（能跨元素匹配）。

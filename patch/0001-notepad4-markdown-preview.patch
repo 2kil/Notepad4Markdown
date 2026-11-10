@@ -2223,10 +2223,10 @@ index 96592db..8c42445 100644
  BEGIN
 diff --git a/src/MarkdownPreview.cpp b/src/MarkdownPreview.cpp
 new file mode 100644
-index 0000000..5e6e5ac
+index 0000000..ca68dea
 --- /dev/null
 +++ b/src/MarkdownPreview.cpp
-@@ -0,0 +1,982 @@
+@@ -0,0 +1,1040 @@
 +/******************************************************************************
 +*
 +* Notepad4
@@ -2898,6 +2898,8 @@ index 0000000..5e6e5ac
 +		::ShowWindow(g_state.splitter, SW_HIDE);
 +	}
 +	if (g_state.paneHwnd != nullptr) {
++		// 面板隐藏后查找条会留在页面里，下次打开时先清掉，避免残留高亮。
++		g_state.view.CloseFind();
 +		::ShowWindow(g_state.paneHwnd, SW_HIDE);
 +	}
 +
@@ -3102,6 +3104,62 @@ index 0000000..5e6e5ac
 +	return true;
 +}
 +
++MarkdownPreviewKey MarkdownPreview_RouteKey(const MSG* msg) noexcept {
++	if (msg == nullptr || !g_state.open || g_state.paneHwnd == nullptr) {
++		return MarkdownPreviewKey::PassThrough;
++	}
++	if (msg->message != WM_KEYDOWN && msg->message != WM_SYSKEYDOWN) {
++		return MarkdownPreviewKey::PassThrough;
++	}
++
++	const bool ctrl = ::GetKeyState(VK_CONTROL) < 0;
++	const bool shift = ::GetKeyState(VK_SHIFT) < 0;
++	const bool alt = ::GetKeyState(VK_MENU) < 0;
++	if (alt) {
++		// Alt 组合留给菜单加速键。
++		return MarkdownPreviewKey::PassThrough;
++	}
++
++	// 判定"这次按键属于谁"：优先看消息的目标窗口——按键就是投递给它的，
++	// 这个关系不依赖焦点查询。GetFocus() 在 WebView2 里并不总能返回其子窗口
++	// （内部还有 Chrome_WidgetWin_1 / RenderWidgetHost 两层），只作为兜底。
++	const bool targetInPane = msg->hwnd == g_state.paneHwnd
++		|| (msg->hwnd != nullptr && ::IsChild(g_state.paneHwnd, msg->hwnd));
++	if (!targetInPane) {
++		HWND focus = ::GetFocus();
++		const bool focusInPane = focus != nullptr
++			&& (focus == g_state.paneHwnd || ::IsChild(g_state.paneHwnd, focus));
++		if (!focusInPane) {
++			// 阅读视图里编辑器是隐藏的，此时 Ctrl+F 只可能是在搜预览；
++			// 否则按 Ctrl+F 会弹出被面板盖住的编辑器查找框，看起来"没反应"。
++			if (g_state.previewOnly && ctrl && msg->wParam == 'F') {
++				g_state.view.Focus();
++				g_state.view.ShowFind();
++				return MarkdownPreviewKey::Consumed;
++			}
++			return MarkdownPreviewKey::PassThrough;
++		}
++	}
++
++	if (ctrl && msg->wParam == 'F') {
++		g_state.view.ShowFind();
++		return MarkdownPreviewKey::Consumed;
++	}
++	if (!ctrl && msg->wParam == VK_F3) {
++		g_state.view.FindStep(shift);
++		return MarkdownPreviewKey::Consumed;
++	}
++
++	// 编辑键：必须让消息到达渲染进程，否则查找框里的粘贴、全选、撤销
++	// 会被当成编辑器的命令执行（粘贴会直接改坏文档）。
++	if (ctrl && (msg->wParam == 'A' || msg->wParam == 'C' || msg->wParam == 'V'
++		|| msg->wParam == 'X' || msg->wParam == 'Z' || msg->wParam == 'Y')) {
++		return MarkdownPreviewKey::DispatchToPage;
++	}
++
++	return MarkdownPreviewKey::PassThrough;
++}
++
 +void MarkdownPreview_OnMenuInit(HMENU menu) noexcept {
 +	if (menu == nullptr) {
 +		return;
@@ -3211,10 +3269,10 @@ index 0000000..5e6e5ac
 +}
 diff --git a/src/MarkdownPreview.h b/src/MarkdownPreview.h
 new file mode 100644
-index 0000000..217a0f6
+index 0000000..9a279bd
 --- /dev/null
 +++ b/src/MarkdownPreview.h
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,128 @@
 +/******************************************************************************
 +*
 +* Notepad4
@@ -3281,6 +3339,18 @@ index 0000000..217a0f6
 +// 预览视图（隐藏编辑器）时把焦点交给预览面板，返回 true 表示已接管。
 +bool MarkdownPreview_FocusPreviewPane() noexcept;
 +
++// 消息循环钩子：焦点在预览面板内时的按键归属。
++// 加速键表是按线程生效的，不区分焦点在编辑器还是预览面板，因此必须在
++// TranslateAccelerator 之前分流，否则 Ctrl+F 会打开编辑器的查找对话框、
++// Ctrl+V 会把内容粘进编辑器（而不是查找框）。
++enum class MarkdownPreviewKey : int {
++	PassThrough = 0,    // 交给原有流程
++	Consumed = 1,       // 已处理，丢弃该消息
++	DispatchToPage = 2, // 跳过加速键表，直接派发给 WebView2（编辑键）
++};
++
++MarkdownPreviewKey MarkdownPreview_RouteKey(const MSG* msg) noexcept;
++
 +// 主菜单初始化时同步菜单状态。
 +void MarkdownPreview_OnMenuInit(HMENU menu) noexcept;
 +
@@ -3321,6 +3391,7 @@ index 0000000..217a0f6
 +inline void MarkdownPreview_OnDocumentLoaded() noexcept {}
 +inline void MarkdownPreview_ToggleAutoOpen() noexcept {}
 +inline bool MarkdownPreview_FocusPreviewPane() noexcept { return false; }
++inline MarkdownPreviewKey MarkdownPreview_RouteKey(const MSG*) noexcept { return MarkdownPreviewKey::PassThrough; }
 +inline void MarkdownPreview_OnMenuInit(HMENU) noexcept {}
 +inline void MarkdownPreview_OnTimer(UINT_PTR) noexcept {}
 +inline bool MarkdownPreview_IsOwnTimer(UINT_PTR) noexcept { return false; }
@@ -3332,10 +3403,10 @@ index 0000000..217a0f6
 +#endif
 diff --git a/src/MarkdownPreviewView.cpp b/src/MarkdownPreviewView.cpp
 new file mode 100644
-index 0000000..35419e5
+index 0000000..d70d3fc
 --- /dev/null
 +++ b/src/MarkdownPreviewView.cpp
-@@ -0,0 +1,1071 @@
+@@ -0,0 +1,1115 @@
 +/******************************************************************************
 +*
 +* Notepad4
@@ -3824,6 +3895,24 @@ index 0000000..35419e5
 +			+ wide + L"');";
 +		webview->ExecuteScript(script.c_str(), nullptr);
 +	}
++
++	// 查找条命令：open / next / prev / close。页面尚未加载完时先记账，
++	// 导航完成后再补发，避免 Ctrl+F 在启动瞬间丢失。
++	void PushFind(const char* action) noexcept {
++		if (action == nullptr) {
++			return;
++		}
++		if (!ready || !webview) {
++			pendingFind = action;
++			return;
++		}
++		std::wstring script = L"window.__mdpreview && window.__mdpreview.find('";
++		script += std::wstring(action, action + std::strlen(action));
++		script += L"');";
++		webview->ExecuteScript(script.c_str(), nullptr);
++	}
++
++	std::string pendingFind;
 +};
 +
 +MarkdownPreviewView::~MarkdownPreviewView() {
@@ -4237,6 +4326,11 @@ index 0000000..35419e5
 +											impl->pendingReload = false;
 +											impl->RunReload(impl->pendingVersion);
 +										}
++										if (!impl->pendingFind.empty()) {
++											std::string action = impl->pendingFind;
++											impl->pendingFind.clear();
++											impl->PushFind(action.c_str());
++										}
 +										::InvalidateRect(hwnd, nullptr, TRUE);
 +										return S_OK;
 +									}).Get(), &impl->navigationCompletedToken);
@@ -4386,6 +4480,27 @@ index 0000000..35419e5
 +	}
 +}
 +
++void MarkdownPreviewView::ShowFind() noexcept {
++	if (impl_ == nullptr || impl_->abandoned.load(std::memory_order_acquire)) {
++		return;
++	}
++	impl_->PushFind("open");
++}
++
++void MarkdownPreviewView::FindStep(bool backward) noexcept {
++	if (impl_ == nullptr || impl_->abandoned.load(std::memory_order_acquire)) {
++		return;
++	}
++	impl_->PushFind(backward ? "prev" : "next");
++}
++
++void MarkdownPreviewView::CloseFind() noexcept {
++	if (impl_ == nullptr || impl_->abandoned.load(std::memory_order_acquire)) {
++		return;
++	}
++	impl_->PushFind("close");
++}
++
 +void MarkdownPreviewView::RetryInitialize() noexcept {
 +	if (impl_ == nullptr) {
 +		return;
@@ -4409,10 +4524,10 @@ index 0000000..35419e5
 +}
 diff --git a/src/MarkdownPreviewView.h b/src/MarkdownPreviewView.h
 new file mode 100644
-index 0000000..cec7716
+index 0000000..1fc8875
 --- /dev/null
 +++ b/src/MarkdownPreviewView.h
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,92 @@
 +/******************************************************************************
 +*
 +* Notepad4
@@ -4483,6 +4598,13 @@ index 0000000..cec7716
 +
 +	void Focus() noexcept;
 +
++	// 页内查找（Ctrl+F）：打开查找条、跳到下一个/上一个命中、关闭。
++	// 说明：预览面板里的 Ctrl+F 必须由宿主先拦截，否则会被主窗口的
++	// 加速键表翻译成编辑器的查找命令。
++	void ShowFind() noexcept;
++	void FindStep(bool backward) noexcept;
++	void CloseFind() noexcept;
++
 +	// WebView2 初始化失败后重试（例如运行时刚安装好）。
 +	void RetryInitialize() noexcept;
 +
@@ -4499,7 +4621,7 @@ index 0000000..cec7716
 +	HWND hwnd_ = nullptr;
 +};
 diff --git a/src/Notepad4.cpp b/src/Notepad4.cpp
-index 7595a35..de4a107 100644
+index 7595a35..c67e78b 100644
 --- a/src/Notepad4.cpp
 +++ b/src/Notepad4.cpp
 @@ -38,6 +38,7 @@
@@ -4510,7 +4632,29 @@ index 7595a35..de4a107 100644
  #include "resource.h"
  
  //! show code folding level and state on line number margin
-@@ -1158,6 +1159,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
+@@ -448,6 +449,21 @@ static void CleanUpResources(bool initialized) noexcept {
+ }
+ 
+ static void DispatchMessageMain(MSG *msg) noexcept {
++	// 焦点在 Markdown 预览面板内时先分流按键。必须在加速键表之前判断：
++	// 加速键是按线程生效的，否则 Ctrl+F 会打开编辑器的查找对话框、
++	// Ctrl+V 会把内容粘进编辑器。
++	switch (MarkdownPreview_RouteKey(msg)) {
++	case MarkdownPreviewKey::Consumed:
++		return;
++	case MarkdownPreviewKey::DispatchToPage:
++		TranslateMessage(msg);
++		DispatchMessage(msg);
++		return;
++	case MarkdownPreviewKey::PassThrough:
++	default:
++		break;
++	}
++
+ 	if (hDlgFindReplace != nullptr && (msg->hwnd == hDlgFindReplace || IsChild(hDlgFindReplace, msg->hwnd))) {
+ 		if (TranslateAccelerator(hDlgFindReplace, hAccFindReplace, msg) || IsDialogMessage(hDlgFindReplace, msg)) {
+ 			return;
+@@ -1158,6 +1174,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
  			// Remove tray icon if necessary
  			ShowNotifyIcon(hwnd, false);
  
@@ -4520,7 +4664,7 @@ index 7595a35..de4a107 100644
  			bShutdownOK = true;
  		}
  		if (umsg == WM_DESTROY) {
-@@ -1218,9 +1222,15 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
+@@ -1218,9 +1237,15 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
  	case WM_TIMER:
  		if (wParam == ID_AUTOSAVETIMER) {
  			AutoSave_DoWork(FileSaveFlag_Default);
@@ -4536,7 +4680,7 @@ index 7595a35..de4a107 100644
  	case WM_SIZE:
  		MsgSize(hwnd, wParam, lParam);
  		break;
-@@ -1245,7 +1255,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
+@@ -1245,7 +1270,9 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT umsg, WPARAM wParam, LPARAM lParam)
  		return DefWindowProc(hwnd, umsg, wParam, lParam);
  
  	case WM_SETFOCUS:
@@ -4547,7 +4691,7 @@ index 7595a35..de4a107 100644
  		//if (bPendingChangeNotify)
  		//	PostMessage(hwnd, APPM_CHANGENOTIFY, 0, 0);
  		break;
-@@ -2060,6 +2072,7 @@ void MsgDPIChanged(HWND hwnd, WPARAM wParam, LPARAM lParam) noexcept {
+@@ -2060,6 +2087,7 @@ void MsgDPIChanged(HWND hwnd, WPARAM wParam, LPARAM lParam) noexcept {
  	SciCall_EnsureVisible(iDocTopLine);
  	UpdateToolbar();
  	UpdateStatusbar();
@@ -4555,7 +4699,7 @@ index 7595a35..de4a107 100644
  }
  
  //=============================================================================
-@@ -2137,7 +2150,9 @@ void MsgSize(HWND hwnd, WPARAM wParam, LPARAM lParam) noexcept {
+@@ -2137,7 +2165,9 @@ void MsgSize(HWND hwnd, WPARAM wParam, LPARAM lParam) noexcept {
  		cy -= (rc.bottom - rc.top);
  	}
  
@@ -4566,7 +4710,7 @@ index 7595a35..de4a107 100644
  
  	// resize Statusbar items
  	UpdateStatusbar();
-@@ -2325,6 +2340,8 @@ void MsgInitMenu(HWND hwnd, WPARAM wParam, LPARAM lParam) noexcept {
+@@ -2325,6 +2355,8 @@ void MsgInitMenu(HWND hwnd, WPARAM wParam, LPARAM lParam) noexcept {
  	UNREFERENCED_PARAMETER(lParam);
  	HMENU hmenu = AsPointer<HMENU>(wParam);
  
@@ -4575,7 +4719,7 @@ index 7595a35..de4a107 100644
  	const bool hasPath = StrNotEmpty(szCurFile);
  	static const uint16_t menuRequiresPath[] = {
  		CMD_RECODEDEFAULT,
-@@ -2660,6 +2677,30 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
+@@ -2660,6 +2692,30 @@ LRESULT MsgCommand(HWND hwnd, WPARAM wParam, LPARAM lParam) {
  	UNREFERENCED_PARAMETER(lParam);
  
  	switch (LOWORD(wParam)) {
@@ -4606,7 +4750,7 @@ index 7595a35..de4a107 100644
  	case IDT_FILE_NEW:
  	case IDM_FILE_NEW:
  		FileLoad(FileLoadFlag_New, L"");
-@@ -4865,6 +4906,7 @@ LRESULT MsgNotify(HWND hwnd, WPARAM wParam, LPARAM lParam) {
+@@ -4865,6 +4921,7 @@ LRESULT MsgNotify(HWND hwnd, WPARAM wParam, LPARAM lParam) {
  			++dwCurrentDocReversion;
  			UpdateStatusBarCacheLineColumn();
  			AutoSave_Start(false);
@@ -4614,7 +4758,7 @@ index 7595a35..de4a107 100644
  			break;
  
  		case SCN_ZOOM:
-@@ -6230,8 +6272,15 @@ void LoadFlags() noexcept {
+@@ -6230,8 +6287,15 @@ void LoadFlags() noexcept {
  	section.Parse(pIniSectionBuf);
  
  #if NP2_ENABLE_APP_LOCALIZATION_DLL
@@ -4631,7 +4775,7 @@ index 7595a35..de4a107 100644
  #endif
  
  	bSingleFileInstance = section.GetBool(L"SingleFileInstance", true);
-@@ -7019,6 +7068,10 @@ bool FileLoad(FileLoadFlag loadFlag, LPCWSTR lpszFile) {
+@@ -7019,6 +7083,10 @@ bool FileLoad(FileLoadFlag loadFlag, LPCWSTR lpszFile) {
  		MsgBoxLastError(MB_OK, IDS_ERR_LOADFILE, pszFile);
  	}
  
@@ -4642,7 +4786,7 @@ index 7595a35..de4a107 100644
  	return fSuccess;
  }
  
-@@ -7140,6 +7193,7 @@ bool FileSave(FileSaveFlag saveFlag) {
+@@ -7140,6 +7208,7 @@ bool FileSave(FileSaveFlag saveFlag) {
  	}
  
  	if (fSuccess) {

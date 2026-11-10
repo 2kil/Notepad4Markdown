@@ -17,6 +17,9 @@
 	--danger: #cf222e;
 	--table-stripe: #f6f8fa;
 	--anchor-flash: #fff3c4;
+	--find-hit: #fff3b0;
+	--find-current: #ffcf4d;
+	--find-shadow: 0 6px 18px rgba(31, 35, 40, 0.16);
 	--shadow: 0 1px 3px rgba(31, 35, 40, 0.06);
 }
 
@@ -35,6 +38,9 @@
 		--mark-bg: #4b3f00;
 		--danger: #f85149;
 		--table-stripe: #151b23;
+		--find-hit: #4a3d00;
+		--find-current: #7a5c00;
+		--find-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
 		--shadow: none;
 	}
 }
@@ -54,6 +60,9 @@ html[data-theme="light"] {
 	--danger: #cf222e;
 	--table-stripe: #f6f8fa;
 	--anchor-flash: #fff3c4;
+	--find-hit: #fff3b0;
+	--find-current: #ffcf4d;
+	--find-shadow: 0 6px 18px rgba(31, 35, 40, 0.16);
 }
 
 html[data-theme="dark"] {
@@ -70,6 +79,9 @@ html[data-theme="dark"] {
 	--mark-bg: #4b3f00;
 	--danger: #f85149;
 	--anchor-flash: #3d3418;
+	--find-hit: #4a3d00;
+	--find-current: #7a5c00;
+	--find-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
 	--table-stripe: #151b23;
 }
 
@@ -368,6 +380,104 @@ body {
 	opacity: 1;
 }
 
+/* ------------------------------------------------------------------ 查找条
+   Ctrl+F 打开；固定在视口右上角，不参与正文排版，因此不会影响滚动比例保持。 */
+
+.find-bar {
+	position: fixed;
+	top: 12px;
+	right: 18px;
+	z-index: 20;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 6px 8px;
+	font-size: 13px;
+	line-height: 1.4;
+	color: var(--fg);
+	background: var(--bg);
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	box-shadow: var(--find-shadow);
+}
+
+/* display:flex 会覆盖 hidden 属性的默认样式，必须显式还原。 */
+.find-bar[hidden] {
+	display: none;
+}
+
+.find-input {
+	width: 190px;
+	min-width: 110px;
+	padding: 4px 8px;
+	font: inherit;
+	color: var(--fg);
+	background: var(--bg-subtle);
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	outline: none;
+}
+
+.find-input:focus {
+	border-color: var(--accent);
+}
+
+/* 没有匹配时把输入框标红，比只看计数更直观。 */
+.find-input.is-empty {
+	border-color: var(--danger);
+}
+
+.find-count {
+	min-width: 48px;
+	padding: 0 2px;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	color: var(--fg-muted);
+}
+
+.find-btn {
+	min-width: 24px;
+	height: 24px;
+	padding: 0 5px;
+	font: inherit;
+	font-size: 14px;
+	line-height: 1;
+	color: var(--fg-muted);
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: 6px;
+	cursor: pointer;
+}
+
+.find-btn:hover {
+	color: var(--fg);
+	background: var(--bg-subtle);
+}
+
+.find-btn[aria-pressed="true"] {
+	color: var(--accent);
+	background: var(--bg-subtle);
+	border-color: var(--border);
+}
+
+.find-btn--toggle {
+	font-size: 12px;
+	letter-spacing: 0.02em;
+}
+
+/* 命中高亮：全部用 --find-hit，当前项用 --find-current。 */
+mark.md-find-hit {
+	padding: 0;
+	color: inherit;
+	background: var(--find-hit);
+	border-radius: 2px;
+}
+
+mark.md-find-hit--current {
+	background: var(--find-current);
+	box-shadow: 0 0 0 1px var(--accent) inset;
+}
+
 /* ------------------------------------------------------------------ 高亮
    使用 highlight.js 的类名，配色同时适配明暗主题，避免依赖两套外部主题文件。 */
 
@@ -463,6 +573,7 @@ html[data-theme="dark"] .hljs-deletion { color: #ffdcd7; background: #67060c; }
 /* 打印：只保留正文 */
 @media print {
 	.theme-toggle { display: none; }
+	.find-bar { display: none; }
 	.markdown-body { max-width: none; padding: 0; }
 	.markdown-body pre, .md-table { page-break-inside: avoid; }
 }

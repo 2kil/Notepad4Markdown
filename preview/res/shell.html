@@ -9,6 +9,14 @@
 </head>
 <body>
 <div id="banner" class="banner" hidden></div>
+<div id="find-bar" class="find-bar" hidden>
+<input id="find-input" class="find-input" type="text" inputmode="search" autocomplete="off" spellcheck="false" placeholder="在预览中查找" aria-label="在预览中查找">
+<span id="find-count" class="find-count">0/0</span>
+<button id="find-prev" class="find-btn" type="button" title="上一个（Shift+Enter / Shift+F3）">↑</button>
+<button id="find-next" class="find-btn" type="button" title="下一个（Enter / F3）">↓</button>
+<button id="find-case" class="find-btn find-btn--toggle" type="button" title="区分大小写" aria-pressed="false">Aa</button>
+<button id="find-close" class="find-btn" type="button" title="关闭（Esc）">✕</button>
+</div>
 <main id="content" class="markdown-body"><!--MD_CONTENT--></main>
 <button id="theme-toggle" class="theme-toggle" type="button" title="切换主题（跟随系统 / 浅色 / 深色）">◐</button>
 <!--MD_SCRIPT-->
