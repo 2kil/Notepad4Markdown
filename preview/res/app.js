@@ -66,6 +66,10 @@
 		}
 	}
 
+	// 上一轮用到的高亮结果。编辑时绝大多数代码块没有变化，直接复用即可；
+	// 每轮只保留当前文档里的代码块，缓存不会无限增长。
+	var highlightCache = new Map();
+
 	function highlightAll() {
 		if (typeof window.hljs === "undefined" || !contentEl) {
 			return;
@@ -73,8 +77,10 @@
 		var blocks = contentEl.querySelectorAll("pre > code");
 		// 超长文档限制高亮总量，避免一次性消耗过多 CPU 造成滚动卡顿。
 		var budget = 400 * 1024;
+		var used = new Map();
 		for (var i = 0; i < blocks.length; i++) {
-			var text = blocks[i].textContent || "";
+			var block = blocks[i];
+			var text = block.textContent || "";
 			if (budget <= 0) {
 				break;
 			}
@@ -82,29 +88,53 @@
 			if (text.length > 200 * 1024) {
 				continue;
 			}
+			// 语言由 code 或其父级 pre 的 class 决定，两者都要进键。
+			var key = block.className + "\n" + block.parentNode.className + "\n" + text;
+			var cached = used.get(key) || highlightCache.get(key);
+			if (cached) {
+				block.innerHTML = cached.html;
+				block.className = cached.className;
+				block.dataset.highlighted = "yes";
+				used.set(key, cached);
+				continue;
+			}
 			try {
-				window.hljs.highlightElement(blocks[i]);
+				window.hljs.highlightElement(block);
+				if (block.dataset.highlighted === "yes") {
+					used.set(key, { html: block.innerHTML, className: block.className });
+				}
 			} catch (e) {
 				/* 单个代码块高亮失败不影响整体渲染 */
 			}
 		}
+		highlightCache = used;
 	}
 
-	function attachImageFallback() {
-		if (!contentEl) { return; }
-		var images = contentEl.querySelectorAll("img");
-		for (var i = 0; i < images.length; i++) {
-			images[i].addEventListener("error", function () {
-				this.setAttribute("data-broken", "1");
-				this.title = "图片无法加载：" + (this.getAttribute("src") || "");
-				notifyHost(null);
-			});
-			// 本地图片通常是瞬间完成，远程图片要等下载；两者都在此上报，
-			// 让宿主能知道"图真的显示出来了"（自动化测试也依赖这个）。
-			images[i].addEventListener("load", function () {
-				notifyHost(null);
-			});
-		}
+	// 每次上报都要遍历全部图片，短时间内的多次加载合并成一次。
+	var imageReportTimer = 0;
+
+	function scheduleImageReport() {
+		if (imageReportTimer) { return; }
+		imageReportTimer = setTimeout(function () {
+			imageReportTimer = 0;
+			notifyHost(null);
+		}, 50);
+	}
+
+	// load / error 不冒泡，但会经过捕获阶段，因此在容器上监听一次即可。
+	// 本地图片通常是瞬间完成，远程图片要等下载；两者都在此上报，
+	// 让宿主能知道"图真的显示出来了"（自动化测试也依赖这个）。
+	if (contentEl) {
+		contentEl.addEventListener("error", function (event) {
+			var image = event.target;
+			if (image.tagName !== "IMG") { return; }
+			image.setAttribute("data-broken", "1");
+			image.title = "图片无法加载：" + (image.getAttribute("src") || "");
+			scheduleImageReport();
+		}, true);
+		contentEl.addEventListener("load", function (event) {
+			if (event.target.tagName === "IMG") { scheduleImageReport(); }
+		}, true);
 	}
 
 	// 统计当前图片的加载状态（不读取图片内容，只读 DOM 状态）。
@@ -144,7 +174,6 @@
 		}
 
 		highlightAll();
-		attachImageFallback();
 		notifyHost(html);
 		// 正文被整段替换，旧的 <mark> 已随 DOM 一起丢弃，需要重建高亮。
 		refreshFind();
@@ -263,16 +292,16 @@
 	function clearFindHits() {
 		if (contentEl) {
 			var marks = contentEl.querySelectorAll("mark.md-find-hit");
-			var parents = [];
+			var parents = new Set();
 			for (var i = 0; i < marks.length; i++) {
 				var mark = marks[i];
 				var parent = mark.parentNode;
 				if (!parent) { continue; }
 				parent.replaceChild(document.createTextNode(mark.textContent || ""), mark);
-				if (parents.indexOf(parent) < 0) { parents.push(parent); }
+				parents.add(parent);
 			}
 			// 每次包裹都会把文本节点一分为三，合并回去避免 DOM 碎片累积。
-			for (var j = 0; j < parents.length; j++) { parents[j].normalize(); }
+			parents.forEach(function (parent) { parent.normalize(); });
 		}
 		findState.hits = [];
 		findState.current = -1;

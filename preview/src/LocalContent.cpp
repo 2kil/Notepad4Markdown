@@ -364,11 +364,6 @@ bool LocalContent::LoadAsset(std::wstring_view name, std::string& body) const {
 	return true;
 }
 
-std::wstring LocalContent::AppDir() const {
-	std::lock_guard<std::mutex> lock(configMutex_);
-	return appDir_;
-}
-
 RenderResult LocalContent::UpdateDocument(std::string markdownUtf8, DocMeta meta) {
 	RenderOptions options;
 	options.baseDir = meta.dir;
@@ -397,32 +392,9 @@ RenderResult LocalContent::UpdateDocument(std::string markdownUtf8, DocMeta meta
 	return result;
 }
 
-void LocalContent::SetError(std::string message, DocMeta meta) {
-	std::lock_guard<std::mutex> lock(mutex_);
-	html_.clear();
-	meta_ = std::move(meta);
-	meta_.error = std::move(message);
-	version_ += 1;
-}
-
-void LocalContent::SetTheme(std::string mode) {
-	std::lock_guard<std::mutex> lock(mutex_);
-	theme_ = std::move(mode);
-}
-
-std::string LocalContent::Theme() const {
-	std::lock_guard<std::mutex> lock(mutex_);
-	return theme_;
-}
-
 std::string LocalContent::MetaJson() const {
 	std::lock_guard<std::mutex> lock(mutex_);
 	return BuildMetaJson(meta_, version_);
-}
-
-DocMeta LocalContent::Meta() const {
-	std::lock_guard<std::mutex> lock(mutex_);
-	return meta_;
 }
 
 int64_t LocalContent::Version() const {
@@ -598,22 +570,18 @@ bool LocalContent::ExportSnapshot(const std::wstring& outPath, std::string& erro
 	}
 
 	std::string css;
-	std::string js;
 	std::string highlight;
 	LoadAsset(L"app.css", css);
-	LoadAsset(L"app.js", js);
 	LoadAsset(L"highlight.min.js", highlight);
 
 	std::string html;
 	std::string title;
 	std::string baseDir;
-	std::string theme;
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
 		html = html_;
 		title = meta_.title;
 		baseDir = meta_.dir;
-		theme = theme_;
 	}
 
 	if (html.empty()) {
@@ -628,17 +596,11 @@ bool LocalContent::ExportSnapshot(const std::wstring& outPath, std::string& erro
 		"style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
 		"img-src data: file: http: https:; base-uri 'none'; form-action 'none'\">";
 
-	if (theme != "light" && theme != "dark") {
-		theme = "auto";
-	}
-
 	std::string inlineScript = "<script>";
 	inlineScript += highlight;
 	inlineScript += "</script>\n<script>";
 	inlineScript +=
-		"(function(){try{var m=localStorage.getItem('mdpreview.snapshot.theme')||'";
-	inlineScript += theme;
-	inlineScript +=
+		"(function(){try{var m=localStorage.getItem('mdpreview.snapshot.theme')||'auto"
 		"';if(m==='light'||m==='dark'){document.documentElement.setAttribute('data-theme',m);}"
 		"var b=document.getElementById('theme-toggle');if(b){b.addEventListener('click',function(){"
 		"var c=document.documentElement.getAttribute('data-theme');"

@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace mdpreview {
@@ -396,7 +398,7 @@ std::string Slugify(std::string_view text) {
 
 // 把 <hN>...</hN> 拆成开始标签与内部内容。
 bool ParseHeadingTag(std::string_view tag, std::string& name, std::string& attrs) {
-	if (tag.size() < 3 || tag[0] != '<' || tag[1] == '/') {
+	if (tag.size() < 3 || tag[0] != '<' || ToLowerAscii(tag[1]) != 'h') {
 		return false;
 	}
 	size_t i = 1;
@@ -418,7 +420,7 @@ bool ParseHeadingTag(std::string_view tag, std::string& name, std::string& attrs
 // 解析标签属性，重建 <img>/<a> 标签。
 // md4c 生成的所有属性值都用双引号包裹，且 '"' 在值内被转义为 &quot;，
 // 因此按 '"' 切分是安全的。
-std::string RebuildTag(std::string_view tag, bool isImage, RenderStats& stats, bool& blockedAny) {
+std::string RebuildTag(std::string_view tag, bool isImage, RenderStats& stats) {
 	std::string out;
 	out.push_back('<');
 	size_t i = 1;
@@ -429,12 +431,9 @@ std::string RebuildTag(std::string_view tag, bool isImage, RenderStats& stats, b
 		++i;
 	}
 
-	bool sawLazy = false;
-	bool sawRel = false;
-
 	while (i < tag.size()) {
 		if (tag[i] == '>') {
-			if (isImage && !sawLazy) {
+			if (isImage) {
 				// 不用 loading="lazy"：WebView2 面板可能被其他窗口遮挡，
 				// 此时 Chromium 会无限期推迟懒加载，用户切回来才逐张出现，
 				// 看起来像"图片显示不出来"。预览是本地文档，直接加载成本可忽略。
@@ -493,7 +492,6 @@ std::string RebuildTag(std::string_view tag, bool isImage, RenderStats& stats, b
 					finalValue = decoded;
 				} else {
 					++stats.blockedUrls;
-					blockedAny = true;
 					finalValue = isSrc ? kPlaceholderImage : "#md-blocked-link";
 				}
 				out += name;
@@ -508,9 +506,6 @@ std::string RebuildTag(std::string_view tag, bool isImage, RenderStats& stats, b
 				out += "=\"";
 				out.append(value.data(), value.size());
 				out.push_back('"');
-				if (name == "rel") {
-					sawRel = true;
-				}
 			}
 			i = (valueEnd < tag.size()) ? valueEnd + 1 : tag.size();
 			continue;
@@ -524,10 +519,9 @@ std::string RebuildTag(std::string_view tag, bool isImage, RenderStats& stats, b
 		out.append(name.data(), name.size());
 	}
 
-	if (isImage && !sawLazy) {
+	if (isImage) {
 		out += " decoding=\"async\"";
 	}
-	(void)sawRel;
 	return out;
 }
 
@@ -833,13 +827,15 @@ std::string RebuildSanitizedTag(std::string_view tag, int& blockedUrls) {
 std::string SanitizeHtml(std::string_view html, RenderStats& stats) {
 	std::string out;
 	out.reserve(html.size() + 32);
+	// 已确认后文不存在结束标签的元素，避免每个未闭合标签都重扫到文档末尾。
+	std::unordered_set<std::string> unclosed;
 
 	size_t i = 0;
 	while (i < html.size()) {
-		const char ch = html[i];
-		if (ch != '<') {
-			out.push_back(ch);
-			++i;
+		if (html[i] != '<') {
+			const size_t lt = std::min(html.find('<', i), html.size());
+			out.append(html.data() + i, lt - i);
+			i = lt;
 			continue;
 		}
 
@@ -895,8 +891,10 @@ std::string SanitizeHtml(std::string_view html, RenderStats& stats) {
 				// 跳过整个元素（含内容）。找不到结束标签时只丢弃该标签本身：
 				// 之前直接跳到文档末尾，会让一个未闭合的 <script> 吞掉后面全部正文。
 				const std::string closing = "</" + lowerName;
-				const size_t closeAt = html.find(closing, gt + 1);
+				const size_t closeAt = unclosed.contains(lowerName)
+					? std::string_view::npos : html.find(closing, gt + 1);
 				if (closeAt == std::string_view::npos) {
+					unclosed.insert(lowerName);
 					i = gt + 1;
 				} else {
 					const size_t closeEnd = html.find('>', closeAt);
@@ -927,9 +925,9 @@ std::string PostProcessHtml(std::string_view html, RenderStats& stats) {
 	out.reserve(html.size() + html.size() / 8 + 64);
 
 	size_t i = 0;
-	bool blockedAny = false;
 	// 同名标题按 GitHub 规则加 -1、-2 后缀，保证锚点唯一。
-	std::vector<std::string> usedAnchors;
+	// 值为该锚点下一个待尝试的后缀：已用集合只增不减，更小的后缀无需重查。
+	std::unordered_map<std::string, int> usedAnchors;
 
 	while (i < html.size()) {
 		const size_t lt = html.find('<', i);
@@ -959,11 +957,14 @@ std::string PostProcessHtml(std::string_view html, RenderStats& stats) {
 				if (slug.empty()) {
 					slug = "section";   // 纯符号标题也要有可跳转的锚点
 				}
-				const std::string baseSlug = slug;
-				for (int suffix = 1; std::find(usedAnchors.begin(), usedAnchors.end(), slug) != usedAnchors.end(); ++suffix) {
-					slug = baseSlug + "-" + std::to_string(suffix);
+				const auto [entry, inserted] = usedAnchors.try_emplace(slug, 1);
+				if (!inserted) {
+					const std::string baseSlug = slug;
+					int& suffix = entry->second;
+					do {
+						slug = baseSlug + "-" + std::to_string(suffix++);
+					} while (!usedAnchors.try_emplace(slug, 1).second);
 				}
-				usedAnchors.push_back(slug);
 
 				out += "<";
 				out += headingName;
@@ -982,9 +983,9 @@ std::string PostProcessHtml(std::string_view html, RenderStats& stats) {
 		}
 
 		if (tag.size() >= 4 && StartsWithIgnoreCase(tag, "<img")) {
-			out += RebuildTag(tag, true, stats, blockedAny);
+			out += RebuildTag(tag, true, stats);
 		} else if (tag.size() >= 3 && StartsWithIgnoreCase(tag, "<a ") ) {
-			out += RebuildTag(tag, false, stats, blockedAny);
+			out += RebuildTag(tag, false, stats);
 		} else if (tag.size() >= 7 && StartsWithIgnoreCase(tag, "<table")) {
 			out += "<div class=\"md-table\">";
 			out.append(tag.data(), tag.size());
@@ -1229,8 +1230,6 @@ std::string RewriteRelativeUrlsToFile(std::string_view html, std::string_view ba
 								target = "file:///";
 								target += PercentEncodePathForFileUrl(resolved);
 							}
-						} else if (parts.scheme == "file") {
-							target = parts.cleaned;
 						} else {
 							target = parts.cleaned;
 						}

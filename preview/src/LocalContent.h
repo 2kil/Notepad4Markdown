@@ -50,7 +50,6 @@ class LocalContent {
 public:
 	// 资源目录（preview/res）。存在同名文件时优先使用文件，便于开发时调整样式。
 	void SetAppDir(std::wstring appDir);
-	std::wstring AppDir() const;
 
 	// 内嵌资源所在模块（通常是 Notepad4.exe 自身）。文件缺失时回退到此。
 	void SetModule(HINSTANCE instance) noexcept;
@@ -58,17 +57,10 @@ public:
 	// 更新文档：完成渲染并缓存。返回渲染统计用于状态显示。
 	RenderResult UpdateDocument(std::string markdownUtf8, DocMeta meta);
 
-	// 直接把当前文档置为错误状态（例如体积超限），页面显示可读提示。
-	void SetError(std::string message, DocMeta meta);
-
-	void SetTheme(std::string mode);
-	std::string Theme() const;
-
 	// 处理虚拟域下的请求路径（含查询串，已剥离域名）。
 	HttpResponse Serve(std::wstring_view pathAndQuery) const;
 
 	std::string MetaJson() const;
-	DocMeta Meta() const;
 	int64_t Version() const;
 
 	// 导出快照 HTML 到 outPath（覆盖写入）。
@@ -84,7 +76,6 @@ private:
 	std::wstring appDir_;
 	std::string html_;
 	DocMeta meta_;
-	std::string theme_ = "auto";
 	int64_t version_ = 0;
 };
 

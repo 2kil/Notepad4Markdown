@@ -211,6 +211,9 @@ SCN_MODIFIED ──▶ SetTimer(debounce) ──▶ 到期
 `md4c.c` / `entity.c` 有两个 `qsort` 比较函数加了 `__cdecl`——Notepad4 全局 `/Gv`（`__vectorcall` 缺省），
 不改会 `C2440`；改动已注释，其余与上游一致。
 
+`WebView2.h` 删除了 256 段仅供纯 C 使用的接口定义（`/* C style interface */` 分支，约 4.9 万行），
+C++ 部分与 SDK 原文一致；升级 SDK 时直接换成原版头文件也能编译。
+
 ---
 
 ## 3. 源代码结构
